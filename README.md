@@ -201,5 +201,5 @@ Report security issues using [SECURITY.md](SECURITY.md), not a public issue.
 ## TARX
 
 - [CLI installer](https://cli.tarx.com/install)
-- [Documentation](https://tarx.com/docs)
+- [Documentation](https://docs.tarx.com/developers/cli)
 - [TARX on GitHub](https://github.com/tarx-ai)

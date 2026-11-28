@@ -42,10 +42,11 @@ log() { printf '%s\n' "$*"; }
 warn() { printf 'WARNING: %s\n' "$*" >&2; }
 err() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 
-# Platform-aware guidance for a missing local inference engine. There is no
-# verified automatic local setup the CLI can perform (the model/update
-# endpoints are not live), so we state the dependency plainly and always keep
-# the browser alternative. No brew on Linux; no invented download URLs.
+# Platform-aware guidance for a missing local inference engine. Model packs
+# are fetched with `tarx update --models` when TARX_UPDATE_URL (default
+# https://tarx.com/api/cli/latest) is reachable. Live tarx.com may still 404
+# until that catalog is published; preview hosts are an explicit override.
+# No brew on Linux.
 llama_install_hint() {
   case "$_os" in
     Darwin)
@@ -1495,25 +1496,138 @@ cmd_spaces() {
 
 # ── update ───────────────────────────────────────────────────────────
 
+cli_latest_url() {
+  printf '%s\n' "${TARX_UPDATE_URL:-https://tarx.com/api/cli/latest}"
+}
+
+file_sha256() {
+  python3 -c 'import hashlib,sys
+h=hashlib.sha256()
+with open(sys.argv[1], "rb") as handle:
+    for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+        h.update(chunk)
+sys.stdout.write(h.hexdigest())
+' "$1"
+}
+
+# Download one catalog pack into TARX_MODELS. Filename must be a basename.
+# Missing SHA-256 is refused so a truncated file cannot be treated as present.
+fetch_model_pack() {
+  _pack_name="$1"
+  _pack_url="$2"
+  _pack_sha="$3"
+  _pack_label="$4"
+  case "$_pack_name" in
+    ''|*/*|*\\*|..*)
+      err "Invalid model filename in update catalog."
+      ;;
+  esac
+  if [ -z "$_pack_url" ] || [ -z "$_pack_sha" ]; then
+    err "Update catalog is missing url or sha256 for ${_pack_name}."
+  fi
+  mkdir -p "$TARX_MODELS" 2>/dev/null || true
+  _pack_dest="${TARX_MODELS}/${_pack_name}"
+  if [ -f "$_pack_dest" ]; then
+    _have_sha="$(file_sha256 "$_pack_dest")"
+    if [ "$_have_sha" = "$_pack_sha" ]; then
+      _size=$(wc -c < "$_pack_dest" | tr -d ' ')
+      log "  ${_pack_label}: present ($((_size / 1048576)) MB, sha256 match)"
+      return 0
+    fi
+    log "  ${_pack_label}: checksum mismatch; re-downloading"
+  else
+    log "  ${_pack_label}: missing — downloading"
+  fi
+  _pack_tmp="${_pack_dest}.partial"
+  rm -f "$_pack_tmp"
+  if ! curl -fL --retry 2 --retry-delay 1 -A "tarx-cli/${TARX_VERSION}" \
+    -o "$_pack_tmp" "$_pack_url"; then
+    rm -f "$_pack_tmp"
+    err "Failed to download ${_pack_name}."
+  fi
+  _got_sha="$(file_sha256 "$_pack_tmp")"
+  if [ "$_got_sha" != "$_pack_sha" ]; then
+    rm -f "$_pack_tmp"
+    err "SHA-256 mismatch for ${_pack_name}."
+  fi
+  mv "$_pack_tmp" "$_pack_dest"
+  _size=$(wc -c < "$_pack_dest" | tr -d ' ')
+  log "  ${_pack_label}: installed ($((_size / 1048576)) MB)"
+}
+
+download_models() {
+  log "Checking models..."
+  mkdir -p "$TARX_MODELS" 2>/dev/null || true
+  if [ -z "${_release_json:-}" ]; then
+    err "No release catalog loaded. Set TARX_UPDATE_URL if using a preview host."
+  fi
+
+  _model_lines="$(printf '%s\n' "$_release_json" | python3 -c '
+import json, sys
+data = json.load(sys.stdin)
+models = data.get("models") or []
+wanted = {
+  "tarx-qwen2.5-7b-deep-Q4_K_M.gguf": "Inference",
+  "nomic-embed-text-v1.5-f16.gguf": "Embedding",
+}
+for item in models:
+    name = item.get("filename") or ""
+    if name in wanted:
+        url = item.get("url") or ""
+        sha = item.get("sha256") or ""
+        sys.stdout.write("%s\t%s\t%s\t%s\n" % (name, url, sha, wanted[name]))
+')" || true
+
+  if [ -z "$_model_lines" ]; then
+    err "Update catalog has no model packs. Preview hosts publish models[] on /api/cli/latest."
+  fi
+
+  _saw_inference=0
+  _saw_embed=0
+  while IFS="$(printf '\t')" read -r _pack_name _pack_url _pack_sha _pack_label; do
+    [ -n "$_pack_name" ] || continue
+    fetch_model_pack "$_pack_name" "$_pack_url" "$_pack_sha" "$_pack_label"
+    if [ "$_pack_name" = "$INFERENCE_MODEL" ]; then
+      _saw_inference=1
+    fi
+    if [ "$_pack_name" = "$EMBED_MODEL" ]; then
+      _saw_embed=1
+    fi
+  done <<EOF
+${_model_lines}
+EOF
+  if [ "$_saw_inference" -ne 1 ] || [ "$_saw_embed" -ne 1 ]; then
+    err "Update catalog must include ${INFERENCE_MODEL} and ${EMBED_MODEL}."
+  fi
+}
+
 cmd_update() {
+  _want_models=0
+  _want_force=0
+  for _arg in "$@"; do
+    case "$_arg" in
+      --models) _want_models=1 ;;
+      --force)  _want_force=1 ;;
+    esac
+  done
+
   log "  Checking for updates..."
   log ""
 
-  _api_url="https://tarx.com/api/cli/latest"
+  _api_url="$(cli_latest_url)"
   _release_json="$(curl -fsSL "$_api_url" 2>/dev/null)" || true
   if [ -z "$_release_json" ]; then
-    err "Could not reach update server. Check network."
+    err "Could not reach update server (${_api_url}). For a preview catalog set TARX_UPDATE_URL."
   fi
 
-  _latest="$(echo "$_release_json" | python3 -c "import json,sys; print(json.load(sys.stdin)['version'])" 2>/dev/null || echo "")"
+  _latest="$(printf '%s\n' "$_release_json" | python3 -c "import json,sys; print(json.load(sys.stdin)['version'])" 2>/dev/null || echo "")"
   if [ -z "$_latest" ]; then
     err "Could not parse release info."
   fi
 
-  if [ "$TARX_VERSION" = "$_latest" ] && [ "${1:-}" != "--force" ]; then
+  if [ "$TARX_VERSION" = "$_latest" ] && [ "$_want_force" -ne 1 ]; then
     log "  Already on latest version: v${TARX_VERSION}"
-    # Check for --models flag
-    if [ "${1:-}" = "--models" ]; then
+    if [ "$_want_models" -eq 1 ]; then
       log ""
       download_models
     fi
@@ -1540,9 +1654,10 @@ cmd_update() {
 
   _tarx_home="${TARX_HOME:-$HOME/.tarx}"
   _tarx_bin="${_tarx_home}/bin"
+  mkdir -p "$_tarx_bin"
 
-  # 1. Update daemon binary
-  _daemon_url="$(echo "$_release_json" | python3 -c "import json,sys; print(json.load(sys.stdin)['${_target}']['url'])" 2>/dev/null || echo "")"
+  # 1. Update daemon binary only when the catalog still lists one.
+  _daemon_url="$(printf '%s\n' "$_release_json" | python3 -c "import json,sys; d=json.load(sys.stdin); print((d.get('${_target}') or {}).get('url',''))" 2>/dev/null || echo "")"
   if [ -n "$_daemon_url" ]; then
     log "  Updating tarxd..."
     curl -fsSL "$_daemon_url" -o "${_tarx_bin}/tarxd.new" && \
@@ -1551,8 +1666,11 @@ cmd_update() {
       log "    ✓ tarxd updated" || log "    ⚠ tarxd update failed (keeping current)"
   fi
 
-  # 2. Update CLI
-  _cli_url="https://raw.githubusercontent.com/tarx-ai/tarx-cli/main/tarx"
+  # 2. Update CLI from the catalog url, else the public main script.
+  _cli_url="$(printf '%s\n' "$_release_json" | python3 -c "import json,sys; d=json.load(sys.stdin); print((d.get('cli') or {}).get('url',''))" 2>/dev/null || echo "")"
+  if [ -z "$_cli_url" ]; then
+    _cli_url="https://raw.githubusercontent.com/tarx-ai/tarx-cli/main/tarx"
+  fi
   log "  Updating CLI..."
   curl -fsSL "$_cli_url" -o "${_tarx_bin}/tarx.new" 2>/dev/null && \
     chmod +x "${_tarx_bin}/tarx.new" && \
@@ -1562,7 +1680,7 @@ cmd_update() {
   # 3. Update the public MCP server bundle
   log "  Updating MCP servers..."
   _srv="tarx-core"
-  _srv_url="$(echo "$_release_json" | python3 -c "import json,sys; d=json.load(sys.stdin); print(d.get('servers',{}).get('$_srv',{}).get('url',''))" 2>/dev/null || echo "")"
+  _srv_url="$(printf '%s\n' "$_release_json" | python3 -c "import json,sys; d=json.load(sys.stdin); print(d.get('servers',{}).get('$_srv',{}).get('url',''))" 2>/dev/null || echo "")"
   if [ -n "$_srv_url" ]; then
     mkdir -p "${_tarx_home}/servers/${_srv}"
     curl -fsSL "$_srv_url" | tar xz -C "${_tarx_home}/servers/${_srv}" 2>/dev/null && \
@@ -1597,33 +1715,8 @@ cmd_update() {
   log "  ✓ Updated to v${_latest}"
   log ""
 
-  # Check for --models flag
-  if [ "${1:-}" = "--models" ]; then
+  if [ "$_want_models" -eq 1 ]; then
     download_models
-  fi
-}
-
-download_models() {
-  log "Checking models..."
-  mkdir -p "$TARX_MODELS" 2>/dev/null || true
-
-  _inference_path="${TARX_MODELS}/${INFERENCE_MODEL}"
-  _embed_path="${TARX_MODELS}/${EMBED_MODEL}"
-
-  if [ -f "$_inference_path" ]; then
-    _size=$(wc -c < "$_inference_path" | tr -d ' ')
-    log "  Inference model: present ($((_size / 1048576)) MB)"
-  else
-    log "  Inference model: missing"
-    log "  Download ~4.4 GB from: https://tarx.com/models/${INFERENCE_MODEL}"
-  fi
-
-  if [ -f "$_embed_path" ]; then
-    _size=$(wc -c < "$_embed_path" | tr -d ' ')
-    log "  Embedding model: present ($((_size / 1048576)) MB)"
-  else
-    log "  Embedding model: missing"
-    log "  Download ~95 MB from: https://tarx.com/models/${EMBED_MODEL}"
   fi
 }
 
@@ -2498,7 +2591,8 @@ Commands:
   spaces create     Create a new project space
   update            Update daemon, CLI, and MCP servers in-place
   update --force    Force update even if already on latest
-  update --models   Check model status
+  update --models   Fetch the documented local model packs
+                    Override catalog: TARX_UPDATE_URL=https://host/api/cli/latest
   uninstall         Remove TARX (asks before deleting data)
   version           Print version
   tray              Launch menu bar tray icon
@@ -2511,7 +2605,7 @@ Ports:
   11437  Embeddings (nomic-embed)
   11438  Cognitive engine
 
-Docs: https://tarx.com/docs
+Docs: https://docs.tarx.com/developers/cli
 USAGE
 }
 
