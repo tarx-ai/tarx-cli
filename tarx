@@ -232,10 +232,14 @@ find_llama_server() {
 }
 
 find_mesh_binary() {
+  # Real install path first. Never prefer ~/Desktop (TCC + unpublished checkout).
   for _path in \
-    "${HOME}/Desktop/tarx-mesh/target/release/tarx-mesh" \
+    "${HOME}/.tarx/bin/tarx-mesh" \
+    "${HOME}/.tarx/bin/tarx-supercomputer" \
+    /opt/homebrew/bin/tarx-mesh \
     /usr/local/bin/tarx-mesh \
-    "$(command -v tarx-mesh 2>/dev/null || true)"; do
+    "$(command -v tarx-mesh 2>/dev/null || true)" \
+    "$(command -v tarx-supercomputer 2>/dev/null || true)"; do
     if [ -n "$_path" ] && [ -x "$_path" ]; then
       echo "$_path"
       return 0
@@ -337,9 +341,9 @@ cmd_start() {
   else
     _mesh="$(find_mesh_binary)" || true
     if [ -z "$_mesh" ]; then
-      log "  Mesh       (${MESH_PORT}): binary not found (optional)"
+      log "  Mesh       (${MESH_PORT}): binary not found (optional). Install: tarx mesh install"
     else
-      if TARX_MESH_BIND="127.0.0.1:${MESH_PORT}" start_bg mesh "$_mesh"; then
+      if TARX_MESH_BIND="127.0.0.1:${MESH_PORT}" TARX_MESH_MODE="${TARX_MESH_MODE:-contributor}" start_bg mesh "$_mesh"; then
         log "  Mesh       (${MESH_PORT}): starting (pid $(head -1 "$(pid_file mesh)"))"
         _started=$(( _started + 1 ))
       else
@@ -1420,6 +1424,28 @@ cmd_search() {
 
 # ── mesh ─────────────────────────────────────────────────────────────
 
+cmd_mesh_install() {
+  _dest_dir="${HOME}/.tarx/bin"
+  _dest="${_dest_dir}/tarx-mesh"
+  mkdir -p "$_dest_dir" || err "Cannot create ${_dest_dir}"
+
+  if [ -n "${TARX_MESH_ARTIFACT:-}" ]; then
+    [ -f "${TARX_MESH_ARTIFACT}" ] || err "TARX_MESH_ARTIFACT is not a file"
+    install -m 755 "${TARX_MESH_ARTIFACT}" "$_dest" || err "Failed to install mesh binary"
+    ln -sf tarx-mesh "${_dest_dir}/tarx-supercomputer"
+    log "installed ${_dest}"
+    log "CLI will find this path. Not ~/Desktop/tarx-mesh."
+    return 0
+  fi
+
+  if [ -n "${TARX_MESH_SRC:-}" ] && [ -f "${TARX_MESH_SRC}/scripts/install-mesh.sh" ]; then
+    sh "${TARX_MESH_SRC}/scripts/install-mesh.sh"
+    return $?
+  fi
+
+  err "No mesh artifact. Set TARX_MESH_ARTIFACT to a tarx-mesh binary, or TARX_MESH_SRC to a tarx-mesh checkout, then retry. Do not use ~/Desktop/tarx-mesh."
+}
+
 cmd_mesh() {
   _subcmd="${1:-status}"
   shift 2>/dev/null || true
@@ -1436,12 +1462,28 @@ cmd_mesh() {
       if ! check_port $MESH_PORT; then
         err "Mesh server not running on port ${MESH_PORT}. Run: tarx start"
       fi
-      _resp=$(curl -sf -X POST "http://127.0.0.1:${MESH_PORT}/api/v1/mesh/join" 2>/dev/null) || err "Mesh join failed"
-      log "Joined mesh network."
+      _resp=$(curl -sf -X POST "http://127.0.0.1:${MESH_PORT}/api/v1/mesh/join" \
+        -H "Content-Type: application/json" \
+        -d "{}" 2>/dev/null) || err "Mesh join failed"
+      log "Joined mesh network (capability enroll only; economy remains a stub)."
       log "$_resp"
       ;;
+    providers)
+      if ! check_port $MESH_PORT; then
+        err "Mesh server not running on port ${MESH_PORT}. Run: tarx start"
+      fi
+      _resp=$(curl -sf "http://127.0.0.1:${MESH_PORT}/api/v1/providers" 2>/dev/null) || err "Provider list request failed"
+      log "$_resp"
+      ;;
+    which)
+      _mesh="$(find_mesh_binary)" || err "tarx-mesh not found. Install to ~/.tarx/bin/tarx-mesh (not ~/Desktop). Run: tarx mesh install"
+      log "$_mesh"
+      ;;
+    install)
+      cmd_mesh_install
+      ;;
     *)
-      err "Unknown mesh command: $_subcmd (available: status, join)"
+      err "Unknown mesh command: $_subcmd (available: status, join, providers, which, install)"
       ;;
   esac
 }
@@ -2484,8 +2526,11 @@ Commands:
   chat "prompt"     Talk with TARX. tarx with no command opens the conversation.
   embed <file>      Chunk and embed file into RAG store
   search "query"    Semantic search across embedded files
+  mesh install      Place tarx-mesh at ~/.tarx/bin (not Desktop)
+  mesh which        Print the mesh binary the CLI will start
   mesh status       Mesh network info
-  mesh join         Opt into mesh network
+  mesh join         Opt into mesh network (advertise Q4 capability)
+  mesh providers    Public unauthenticated local provider list
   mcp add claude    Connect TARX to Claude Desktop
   mcp add cc        Connect TARX to Claude Code
   mcp add cursor    Connect TARX to Cursor
