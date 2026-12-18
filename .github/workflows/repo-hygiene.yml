@@ -1,0 +1,97 @@
+name: Repo Hygiene
+
+on:
+  schedule:
+    - cron: '0 7 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  hygiene:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Run mechanical branch and PR hygiene
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const now = Date.now();
+            const DAY = 86400000;
+
+            const { data: repoData } = await github.rest.repos.get({ owner, repo });
+            const defaultBranch = repoData.default_branch;
+
+            const openPRs = await github.paginate(github.rest.pulls.list, {
+              owner, repo, state: 'open', per_page: 100
+            });
+            const openHeads = new Set(openPRs.map(p => p.head.ref));
+            const draftsByAuthor = {};
+            let totalDrafts = 0;
+
+            for (const pr of openPRs) {
+              const labels = new Set((pr.labels || []).map(l => l.name));
+              const idleDays = (now - new Date(pr.updated_at).getTime()) / DAY;
+
+              if (pr.draft) {
+                totalDrafts++;
+                const author = (pr.user && pr.user.login) || 'unknown';
+                draftsByAuthor[author] = (draftsByAuthor[author] || 0) + 1;
+              }
+
+              if (labels.has('keep')) continue;
+
+              const limit = pr.draft ? 14 : 21;
+              if (idleDays >= limit) {
+                if (!labels.has('stale')) {
+                  await github.rest.issues.addLabels({ owner, repo, issue_number: pr.number, labels: ['stale'] }).catch(() => {});
+                }
+                await github.rest.issues.createComment({
+                  owner, repo, issue_number: pr.number,
+                  body: 'Auto-closing after ' + Math.floor(idleDays) + 'd idle (limit: ' + limit + 'd; add the keep label to exempt).'
+                });
+                await github.rest.pulls.update({ owner, repo, pull_number: pr.number, state: 'closed' });
+              }
+            }
+
+            const overAuthor = Object.entries(draftsByAuthor).filter(([, c]) => c > 3);
+            if (totalDrafts > 10 || overAuthor.length > 0) {
+              const newestDraft = openPRs.filter(p => p.draft).sort((a, b) => new Date(b.created_at) - new Date(a.created_at))[0];
+              if (newestDraft) {
+                const details = [
+                  totalDrafts > 10 ? ('repo total drafts: ' + totalDrafts + '/10') : null,
+                  ...overAuthor.map(([a, c]) => a + ': ' + c + '/3 drafts')
+                ].filter(Boolean).join(', ');
+                await github.rest.issues.createComment({
+                  owner, repo, issue_number: newestDraft.number,
+                  body: 'Hygiene warning: draft PR cap exceeded (' + details + '). Please close or consolidate stale drafts.'
+                });
+              }
+            }
+
+            const branches = await github.paginate(github.rest.repos.listBranches, {
+              owner, repo, per_page: 100
+            });
+            for (const b of branches) {
+              const name = b.name;
+              if (
+                name === defaultBranch || name === 'main' || name === 'master' ||
+                name.startsWith('release/') || name.startsWith('archive/') || name.startsWith('hold/') ||
+                openHeads.has(name)
+              ) continue;
+
+              const { data: commit } = await github.rest.repos.getCommit({ owner, repo, ref: b.commit.sha });
+              const commitDate = (commit.commit && commit.commit.committer && commit.commit.committer.date) || (commit.commit && commit.commit.author && commit.commit.author.date);
+              const ageDays = (now - new Date(commitDate).getTime()) / DAY;
+              if (ageDays < 7) continue;
+
+              await github.rest.git.createRef({
+                owner, repo, ref: 'refs/tags/archive/' + name, sha: b.commit.sha
+              }).catch(() => {});
+              await github.rest.git.deleteRef({
+                owner, repo, ref: 'heads/' + name
+              }).catch(() => {});
+            }
