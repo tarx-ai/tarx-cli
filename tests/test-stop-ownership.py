@@ -89,7 +89,7 @@ class StopOwnership(unittest.TestCase):
     def test_legacy_live_record_is_preserved_before_any_new_launch(self):
         models = self.pids.parent / 'models'
         models.mkdir()
-        (models / 'tarx-qwen2.5-7b-deep-Q4_K_M.gguf').touch()
+        (models / 'tarx-local').touch()
         record = self.pids / 'inference.pid'
         previous = str(self.sentinel.pid) + '\n'
         record.write_text(previous); record.chmod(0o600)
@@ -258,7 +258,7 @@ class StopOwnership(unittest.TestCase):
         data = self.pids.parent
         models = data / 'models'
         models.mkdir()
-        for name in ['tarx-qwen2.5-7b-deep-Q4_K_M.gguf', 'nomic-embed-text-v1.5-f16.gguf']:
+        for name in ['tarx-local', 'tarx-local-embed']:
             (models / name).touch()
         curl = self.bin / 'curl'
         curl.write_text('#!/bin/sh\nexit 1\n'); curl.chmod(0o700)

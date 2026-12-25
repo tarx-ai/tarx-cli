@@ -74,7 +74,7 @@ It is presentation only and neither moves the user's OS pointer nor grants acces
 The local planner receives only currently approved native controls with their
 original refs. Browser chrome cannot consume its observation budget. Its compact
 structured choice is parsed strictly and still passes through core policy. The
-local MLX/Qwen client disables thinking for this request only; no model/profile
+local tarx-local client disables thinking for this request only; no model/profile
 or service setting is modified. A model response before any delivered action
 cannot establish completion.
 

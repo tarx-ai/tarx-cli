@@ -4,14 +4,12 @@ The local coordination core for TARX tasks. One daemon per installation. It owns
 durable task state, one execution owner per task, a transactional outbox, event
 deduplication and service supervision.
 
-This is **not** a port of DeepSeek's research prototype. It adopts the durable
+This is **not** a port of an external research prototype. It adopts the durable
 coordination pattern — one coordinator, isolated workers, filtered events,
 durable state, an outbox written with the result — while keeping TARX's existing
 principal, consent, cancellation and uncertain-dispatch rules. The prototype's
 workers run as the operating-system user and its recovery resumes interrupted
-assignments; TARX does not copy either behavior. See
-[DeepSeek architecture](https://github.com/deepseek-ai/dsh-superagent-prototype/blob/main/docs/007-architecture.md)
-for the reference pattern and its explicit research-code boundary.
+assignments; TARX does not copy either behavior.
 
 ## Invariants
 
