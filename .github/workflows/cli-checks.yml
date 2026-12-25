@@ -19,6 +19,7 @@ jobs:
           sh -n tarx
           bash -n install.sh
           sh -n tests/test-help-names.sh
+          sh -n tests/test-install-ps1.sh
       - name: Run ShellCheck
         run: shellcheck -S warning tarx
       - name: Exercise read-only commands
@@ -85,6 +86,9 @@ jobs:
           $errs = $null
           $null = [System.Management.Automation.Language.Parser]::ParseFile("$pwd/install.ps1", [ref]$null, [ref]$errs)
           if ($errs) { $errs | ForEach-Object { $_.ToString() }; exit 1 }
+      - name: Exercise Windows installer
+        shell: bash
+        run: sh tests/test-install-ps1.sh
 
   daemon:
     runs-on: ubuntu-latest

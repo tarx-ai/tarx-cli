@@ -20,19 +20,157 @@ function Write-TarxError([string]$Message) {
   [Console]::Error.WriteLine($Message)
 }
 
+function Test-TarxWindowsAppsStub([string]$Path) {
+  if (-not $Path) { return $false }
+  return $Path -match '(?i)[\\/]Microsoft[\\/]WindowsApps[\\/]bash(\.exe)?$'
+}
+
 function Find-TarxBash {
   $candidates = New-Object System.Collections.Generic.List[string]
   $cmd = Get-Command bash -ErrorAction SilentlyContinue
-  if ($cmd -and $cmd.Source) { [void]$candidates.Add($cmd.Source) }
+  if ($cmd -and $cmd.Source) {
+    $source = $cmd.Source
+    $resolved = $source
+    try {
+      $item = Get-Item -LiteralPath $source -Force -ErrorAction Stop
+      if ($item.LinkTarget) { $resolved = [string]$item.LinkTarget }
+      elseif ($item.Target) { $resolved = [string](@($item.Target)[0]) }
+    } catch {
+      $resolved = $source
+    }
+    if (-not (Test-TarxWindowsAppsStub $source) -and -not (Test-TarxWindowsAppsStub $resolved)) {
+      [void]$candidates.Add($source)
+    }
+  }
   foreach ($root in @(${env:ProgramFiles}, ${env:ProgramFiles(x86)}, $env:LOCALAPPDATA)) {
     if (-not $root) { continue }
     [void]$candidates.Add((Join-Path $root 'Git\bin\bash.exe'))
     [void]$candidates.Add((Join-Path $root 'Git\usr\bin\bash.exe'))
   }
+  if ($env:LOCALAPPDATA) {
+    [void]$candidates.Add((Join-Path $env:LOCALAPPDATA 'Programs\Git\bin\bash.exe'))
+    [void]$candidates.Add((Join-Path $env:LOCALAPPDATA 'Programs\Git\usr\bin\bash.exe'))
+  }
   foreach ($candidate in $candidates) {
-    if ($candidate -and (Test-Path -LiteralPath $candidate)) { return $candidate }
+    if ($candidate -and (Test-Path -LiteralPath $candidate) -and -not (Test-TarxWindowsAppsStub $candidate)) {
+      return $candidate
+    }
   }
   return $null
+}
+
+function Test-TarxInstallInteractive {
+  if ($env:TARX_AUTO_INSTALL_GIT -eq '1') { return $false }
+  if ($env:CI -eq 'true' -or $env:GITHUB_ACTIONS -eq 'true') { return $false }
+  if ($env:TARX_INSTALL_NONINTERACTIVE -eq '1') { return $false }
+  try {
+    if ([Console]::IsInputRedirected) { return $false }
+  } catch {
+    return $false
+  }
+  return [Environment]::UserInteractive
+}
+
+function Update-TarxSessionPathFromMachine {
+  $chunks = New-Object System.Collections.Generic.List[string]
+  foreach ($scope in @('Machine', 'User')) {
+    try {
+      $value = [Environment]::GetEnvironmentVariable('Path', $scope)
+      if ($value) { [void]$chunks.Add($value) }
+    } catch {
+      # Non-Windows hosts have no Machine/User Path store.
+    }
+  }
+  if ($env:Path) { [void]$chunks.Add($env:Path) }
+  $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+  $parts = New-Object System.Collections.Generic.List[string]
+  foreach ($chunk in $chunks) {
+    foreach ($part in ($chunk -split [IO.Path]::PathSeparator)) {
+      if (-not $part) { continue }
+      if ($seen.Add($part)) { [void]$parts.Add($part) }
+    }
+  }
+  foreach ($root in @(${env:ProgramFiles}, ${env:ProgramFiles(x86)})) {
+    if (-not $root) { continue }
+    foreach ($suffix in @('Git\cmd', 'Git\bin')) {
+      $dir = Join-Path $root $suffix
+      if ((Test-Path -LiteralPath $dir) -and $seen.Add($dir)) { [void]$parts.Insert(0, $dir) }
+    }
+  }
+  if ($env:LOCALAPPDATA) {
+    foreach ($suffix in @('Programs\Git\cmd', 'Programs\Git\bin', 'Git\cmd', 'Git\bin')) {
+      $dir = Join-Path $env:LOCALAPPDATA $suffix
+      if ((Test-Path -LiteralPath $dir) -and $seen.Add($dir)) { [void]$parts.Insert(0, $dir) }
+    }
+  }
+  $env:Path = ($parts -join [IO.Path]::PathSeparator)
+}
+
+function Write-TarxGitInstallHelp([bool]$WingetAvailable) {
+  $wingetLine = 'winget install -e --id Git.Git --accept-source-agreements --accept-package-agreements'
+  Write-Output 'bash is required to run tarx on Windows.'
+  if ($WingetAvailable) {
+    Write-Output 'Install Git for Windows with:'
+    Write-Output $wingetLine
+  } else {
+    Write-Output 'Install Git for Windows from https://git-scm.com/install/windows, then re-run this installer.'
+  }
+  Write-Output 'WSL alternative: wsl --install'
+  Write-Output 'Then run the Linux installer inside WSL: curl -fsSL https://raw.githubusercontent.com/tarx-ai/tarx-cli/main/install.sh | sh'
+}
+
+function Resolve-TarxWindowsBash {
+  $bash = Find-TarxBash
+  if ($bash) { return $bash }
+
+  $winget = Get-Command winget -ErrorAction SilentlyContinue
+  $wingetAvailable = [bool]$winget
+  $auto = $env:TARX_AUTO_INSTALL_GIT -eq '1'
+  $interactive = Test-TarxInstallInteractive
+
+  if ($wingetAvailable) {
+    Write-Output 'bash was not found on PATH or in standard Git for Windows locations.'
+    Write-Output 'Install Git for Windows with:'
+    Write-Output 'winget install -e --id Git.Git --accept-source-agreements --accept-package-agreements'
+
+    $shouldInstall = $false
+    if ($auto) {
+      $shouldInstall = $true
+    } elseif ($interactive) {
+      $answer = ''
+      try {
+        $answer = Read-Host 'Install Git for Windows now with winget? [Y/n]'
+      } catch {
+        $answer = 'n'
+      }
+      if (-not $answer -or $answer -match '^(?i)y(es)?$') { $shouldInstall = $true }
+    }
+
+    if ($shouldInstall) {
+      Write-Output 'Installing Git for Windows with winget...'
+      $wingetExit = 1
+      try {
+        & winget install -e --id Git.Git
+        if ($null -ne $LASTEXITCODE) { $wingetExit = $LASTEXITCODE }
+      } catch {
+        $wingetExit = 1
+      }
+      Update-TarxSessionPathFromMachine
+      $bash = Find-TarxBash
+      if ($bash) { return $bash }
+      if ($wingetExit -ne 0) {
+        Write-TarxError "ERROR: winget install -e --id Git.Git exited with code $wingetExit."
+      } else {
+        Write-TarxError 'ERROR: Git for Windows install finished, but bash is still not available.'
+      }
+      Write-TarxGitInstallHelp $true
+      exit 1
+    }
+  }
+
+  Write-TarxError 'ERROR: bash is required to run tarx on Windows.'
+  Write-TarxGitInstallHelp $wingetAvailable
+  exit 1
 }
 
 function Add-TarxSessionPath([string]$Directory) {
@@ -55,6 +193,11 @@ try {
   [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 } catch {
   # PowerShell 7 already prefers TLS 1.2+.
+}
+
+$Bash = $null
+if ($env:OS -eq 'Windows_NT') {
+  $Bash = Resolve-TarxWindowsBash
 }
 
 New-Item -ItemType Directory -Force -Path $BinDir | Out-Null
@@ -81,12 +224,11 @@ try {
   if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue }
 }
 
-$Bash = Find-TarxBash
+if (-not $Bash) { $Bash = Find-TarxBash }
 $CmdPath = Join-Path $BinDir 'tarx.cmd'
 if ($env:OS -eq 'Windows_NT') {
   if (-not $Bash) {
-    Write-TarxError 'ERROR: bash is required to run tarx on Windows. Install Git for Windows or WSL, then re-run this installer.'
-    exit 1
+    $Bash = Resolve-TarxWindowsBash
   }
   $cmd = @"
 @echo off
