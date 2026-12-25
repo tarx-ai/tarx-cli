@@ -22,8 +22,8 @@ MESH_PORT="${TARX_MESH_PORT:-11436}"
 EMBED_PORT="${TARX_EMBED_PORT:-11437}"
 COGNITIVE_PORT="${TARX_COGNITIVE_PORT:-11438}"
 
-INFERENCE_MODEL="tarx-qwen2.5-7b-deep-Q4_K_M.gguf"
-EMBED_MODEL="nomic-embed-text-v1.5-f16.gguf"
+INFERENCE_MODEL="tarx-local"
+EMBED_MODEL="tarx-local-embed"
 
 # ── Helpers ──────────────────────────────────────────────────────────
 
@@ -49,13 +49,13 @@ err() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 llama_install_hint() {
   case "$_os" in
     Darwin)
-      printf 'llama-server not found. Install llama.cpp (e.g. "brew install llama.cpp") so local inference can run.'
+      printf 'local inference engine not found. Install a local inference engine (e.g. via Homebrew) so tarx-local can run.'
       ;;
     Linux)
-      printf 'llama-server not found. Install llama.cpp from your package manager or https://github.com/ggml-org/llama.cpp so local inference can run.'
+      printf 'local inference engine not found. Install a local inference engine from your package manager so tarx-local can run.'
       ;;
     *)
-      printf 'llama-server not found. Install llama.cpp (see https://github.com/ggml-org/llama.cpp) so local inference can run.'
+      printf 'local inference engine not found. Install a local inference engine so tarx-local can run.'
       ;;
   esac
 }
@@ -267,7 +267,7 @@ cmd_start() {
 
     if [ -z "$_llama" ]; then
       log "  Inference  (${INFERENCE_PORT}): cannot start — $(llama_install_hint)"
-      _inference_problem="llama-server missing"
+      _inference_problem="engine missing"
     elif [ ! -f "$_model_path" ]; then
       log "  Inference  (${INFERENCE_PORT}): cannot start — inference model not found at ${_model_path}"
       _inference_problem="model missing"
@@ -2055,7 +2055,7 @@ cmd_doctor() {
   # llama-server binary
   _llama="$(find_llama_server)" || true
   if [ -n "$_llama" ]; then
-    printf '  [OK] llama-server: %s\n' "$_llama"
+    printf '  [OK] local inference engine: %s\n' "$_llama"
   else
     log "  [!!] $(llama_install_hint)"
     _issues=$((_issues + 1))
@@ -2506,9 +2506,9 @@ Commands:
   help              Show this help
 
 Ports:
-  11435  Inference (Qwen 7B)
+  11435  Inference (tarx-local)
   11436  Mesh network
-  11437  Embeddings (nomic-embed)
+  11437  Embeddings (tarx-local)
   11438  Cognitive engine
 
 Docs: https://tarx.com/docs

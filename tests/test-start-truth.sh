@@ -49,10 +49,10 @@ printf '%s\n' "$out" | grep -q 'tarx.com/agent' || { printf 'did not offer brows
 case "$os" in
   Linux)
     printf '%s\n' "$out" | grep -qi 'brew' && { printf 'brew suggested on Linux\n%s\n' "$out" >&2; exit 1; }
-    printf '%s\n' "$out" | grep -q 'llama.cpp' || { printf 'no llama.cpp guidance on Linux\n%s\n' "$out" >&2; exit 1; }
+    printf '%s\n' "$out" | grep -q 'local inference engine' || { printf 'no local inference engine guidance on Linux\n%s\n' "$out" >&2; exit 1; }
     ;;
   Darwin)
-    printf '%s\n' "$out" | grep -qi 'brew install llama.cpp' || { printf 'no brew guidance on macOS\n%s\n' "$out" >&2; exit 1; }
+    printf '%s\n' "$out" | grep -qi 'Homebrew' || { printf 'no Homebrew guidance on macOS\n%s\n' "$out" >&2; exit 1; }
     ;;
 esac
 # Never suggest the dead update endpoint as the model fix.
@@ -108,13 +108,13 @@ else
   model_dir="$HOME_BASE/.tarx/models"
 fi
 mkdir -p "$model_dir"
-: > "$model_dir/tarx-qwen2.5-7b-deep-Q4_K_M.gguf"
-: > "$model_dir/nomic-embed-text-v1.5-f16.gguf"
+: > "$model_dir/tarx-local"
+: > "$model_dir/tarx-local-embed"
 set +e
 out=$(TARX_FAKE_HEALTH=no TARX_LLAMA_SERVER="$FAKE/fake-llama-fail" run_start 2>&1)
 code=$?
 set -e
-rm -f "$model_dir/tarx-qwen2.5-7b-deep-Q4_K_M.gguf" "$model_dir/nomic-embed-text-v1.5-f16.gguf"
+rm -f "$model_dir/tarx-local" "$model_dir/tarx-local-embed"
 [ "$code" -ne 0 ] || { printf 'failed launch must exit nonzero\n%s\n' "$out" >&2; exit 1; }
 printf '%s\n' "$out" | grep -q 'failed to launch' || { printf 'did not report launch failure\n%s\n' "$out" >&2; exit 1; }
 printf '%s\n' "$out" | grep -q 'All services already running' && { printf 'false success on failed launch\n%s\n' "$out" >&2; exit 1; }

@@ -71,12 +71,11 @@ pairing does not activate them. See [computer task boundaries](runtime/COMPUTER.
 
 ## What it demonstrates
 
-- Local inference and embeddings through
-  [llama.cpp](https://github.com/ggml-org/llama.cpp)
+- Local inference and embeddings through a local inference engine
 - Health checks and diagnostics across the TARX runtime
 - MCP configuration for Claude Desktop, Claude Code, Cursor, and VS Code
 - Project spaces, semantic search, and an opt-in mesh surface
-- A portable POSIX shell client for macOS and Linux
+- A portable POSIX shell client for macOS, Linux, and Windows PowerShell
 
 ```mermaid
 flowchart LR
@@ -92,13 +91,17 @@ flowchart LR
 
 ## Quick start
 
-The current CLI expects `llama-server`, Python 3 for safe MCP configuration
+The current CLI expects a local inference engine, Python 3 for safe MCP configuration
 merges, and TARX model/runtime assets installed in the standard TARX data
 directory.
 
 ```sh
-brew install llama.cpp
-install -m 755 tarx "$HOME/.local/bin/tarx"
+# macOS / Linux
+curl -fsSL https://raw.githubusercontent.com/tarx-ai/tarx-cli/main/install.sh | sh
+# Windows PowerShell (no login)
+irm https://raw.githubusercontent.com/tarx-ai/tarx-cli/main/install.ps1 | iex
+tarx --version
+tarx help
 tarx doctor
 tarx start
 tarx status
@@ -201,5 +204,6 @@ Report security issues using [SECURITY.md](SECURITY.md), not a public issue.
 ## TARX
 
 - [CLI installer](https://cli.tarx.com/install)
+- [Windows installer](https://raw.githubusercontent.com/tarx-ai/tarx-cli/main/install.ps1)
 - [Documentation](https://tarx.com/docs)
 - [TARX on GitHub](https://github.com/tarx-ai)

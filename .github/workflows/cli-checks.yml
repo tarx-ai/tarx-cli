@@ -15,13 +15,17 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Check shell syntax
-        run: sh -n tarx
+        run: |
+          sh -n tarx
+          bash -n install.sh
+          sh -n tests/test-help-names.sh
       - name: Run ShellCheck
         run: shellcheck -S warning tarx
       - name: Exercise read-only commands
         run: |
           ./tarx version
           ./tarx help
+          sh tests/test-help-names.sh
       - name: Test client-specific MCP configuration
         run: sh tests/test-mcp-config.sh
       - name: Test inference route preflight
@@ -69,6 +73,18 @@ jobs:
         run: python3 tests/test-runtime-package.py
       - name: Test public CLI install and readiness
         run: sh tests/test-install-readiness.sh
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check Windows installer syntax
+        shell: pwsh
+        run: |
+          $errs = $null
+          $null = [System.Management.Automation.Language.Parser]::ParseFile("$pwd/install.ps1", [ref]$null, [ref]$errs)
+          if ($errs) { $errs | ForEach-Object { $_.ToString() }; exit 1 }
 
   daemon:
     runs-on: ubuntu-latest

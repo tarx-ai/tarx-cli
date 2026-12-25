@@ -4,7 +4,7 @@ import {request as httpRequest} from 'node:http'
 type Message={role:string;content:string}
 type Client={modelId:string;endpoint:string;complete:(messages:Message[],opts?:unknown)=>Promise<string|null>}
 type Action={command:string;role:string;name:string}
-/** Per-request non-thinking output for the installed MLX/Qwen chat contract.
+/** Per-request non-thinking output for the installed tarx-local chat contract.
  * No profile, model, global setting, proxy or provider is changed. */
 export function createLoopbackPlannerClient(input:{baseURL:string;model:string;tokenLimit?:256|1024}):Client&{ready:()=>Promise<boolean>} {
  const tokenLimit=input.tokenLimit??256

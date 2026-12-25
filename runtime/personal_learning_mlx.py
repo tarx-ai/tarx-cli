@@ -79,7 +79,7 @@ def validate(request:dict)->tuple[Path,Path,Path,Path,int]:
  if not base.is_absolute() or not base.is_dir():raise Refused('missing_local_model')
  base=base.resolve()
  cfg=json.loads((base/'config.json').read_text())
- if cfg.get('model_type') not in ('qwen3','qwen2'):raise Refused('unsupported_local_model')
+ if cfg.get('model_type') not in ('tarx-local',):raise Refused('unsupported_local_model')
  return base,owner,examples,adapter,iters
 
 def train(request:dict)->dict:

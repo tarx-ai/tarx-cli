@@ -79,15 +79,15 @@ else
   model_dir="$HOME_BASE/.tarx/models"
 fi
 mkdir -p "$model_dir"
-: > "$model_dir/tarx-qwen2.5-7b-deep-Q4_K_M.gguf"
-: > "$model_dir/nomic-embed-text-v1.5-f16.gguf"
+: > "$model_dir/tarx-local"
+: > "$model_dir/tarx-local-embed"
 out=$(TARX_FAKE_HEALTH=no TARX_DOCTOR_RAM_BYTES=34359738368 TARX_FAKE_GPU=ok run_doctor)
-printf '%s\n' "$out" | grep -q '\[OK\] Inference: .*/tarx-qwen2.5-7b-deep-Q4_K_M.gguf' || { printf 'present inference not reported\n%s\n' "$out" >&2; exit 1; }
-printf '%s\n' "$out" | grep -q '\[OK\] Embedding: .*/nomic-embed-text-v1.5-f16.gguf' || { printf 'present embedding not reported\n%s\n' "$out" >&2; exit 1; }
+printf '%s\n' "$out" | grep -q '\[OK\] Inference: .*/tarx-local' || { printf 'present inference not reported\n%s\n' "$out" >&2; exit 1; }
+printf '%s\n' "$out" | grep -q '\[OK\] Embedding: .*/tarx-local-embed' || { printf 'present embedding not reported\n%s\n' "$out" >&2; exit 1; }
 rm -rf "$model_dir"
 
-out=$(TARX_FAKE_HEALTH=yes TARX_FAKE_MODEL=tarx-sc-qwen3-8b TARX_DOCTOR_RAM_BYTES='' TARX_FAKE_GPU=fail run_doctor)
-printf '%s\n' "$out" | grep -q 'Inference weight unknown; service reports tarx-sc-qwen3-8b' || { printf 'unknown weight not reported\n%s\n' "$out" >&2; exit 1; }
+out=$(TARX_FAKE_HEALTH=yes TARX_FAKE_MODEL=tarx/t-supercomputer TARX_DOCTOR_RAM_BYTES='' TARX_FAKE_GPU=fail run_doctor)
+printf '%s\n' "$out" | grep -q 'Inference weight unknown; service reports tarx/t-supercomputer' || { printf 'unknown weight not reported\n%s\n' "$out" >&2; exit 1; }
 printf '%s\n' "$out" | grep -q 'Inference model missing:' && { printf 'unknown weight was called missing\n%s\n' "$out" >&2; exit 1; }
 printf '%s\n' "$out" | grep -q 'RAM: unknown' || { printf 'unknown ram not reported\n%s\n' "$out" >&2; exit 1; }
 printf '%s\n' "$out" | grep -q 'RAM: 0 GB' && { printf 'false zero ram\n%s\n' "$out" >&2; exit 1; }

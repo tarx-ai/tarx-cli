@@ -21,9 +21,11 @@ infrastructure are intentionally outside this repository's public boundary.
 
    ```sh
    sh -n tarx
+   bash -n install.sh
    shellcheck -S warning tarx
    ./tarx version
    ./tarx help
+   sh tests/test-help-names.sh
    ```
 
 4. Explain the behavior before and after the change.

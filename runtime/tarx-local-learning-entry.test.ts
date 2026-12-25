@@ -20,7 +20,7 @@ test('entrypoint serves a verified adapter and ignores a profile-selected runner
   const base = join(home, 'base')
   await mkdir(dir, {recursive: true})
   await mkdir(base, {recursive: true})
-  await writeFile(join(base, 'config.json'), '{"model_type":"qwen3"}\n')
+  await writeFile(join(base, 'config.json'), '{"model_type":"tarx-local"}\n')
   await writeFile(join(base, 'model.safetensors'), 'fixture-weights')
   const baseHash = await baseModelDigest(base)
   assert.ok(baseHash)
