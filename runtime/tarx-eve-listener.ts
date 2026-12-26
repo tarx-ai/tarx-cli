@@ -21,7 +21,7 @@
 import http from 'node:http'
 import {createLocalJsonStore} from './local-json-store.ts'
 import { authorizeSessionAccess, type SessionOwnership, type TransportReadiness } from './tarx-eve-transport.ts'
-import { canonicalBrowserOrigin, credentialedCorsOrigin, originAllowed, type OriginAllowlist } from './tarx-origin-allowlist.ts'
+import { originAllowed, type OriginAllowlist } from './tarx-origin-allowlist.ts'
 
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1'])
 
@@ -80,12 +80,13 @@ export function createSessionListener(deps: ListenerDeps) {
     const origin = typeof req.headers.origin === 'string' ? req.headers.origin : ''
     let url:URL
     try { url=new URL(req.url ?? '/', `http://${host}:${port}`) } catch {return send(res,400,{error:'invalid_url'})}
-    const credentialedOrigin=origin==='https://www.tarx.com'?'https://www.tarx.com':origin==='https://tarx.com'?'https://tarx.com':credentialedCorsOrigin(origin)
-    if(credentialedOrigin){res.setHeader('access-control-allow-origin',credentialedOrigin);res.setHeader('vary','Origin');res.setHeader('access-control-allow-credentials','true')}
-    else{
-      const previewOrigin=canonicalBrowserOrigin(origin)
-      if(previewOrigin){res.setHeader('access-control-allow-origin',previewOrigin);res.setHeader('vary','Origin')}
-    }
+    const devCors=process.env.TARX_DEV_ALLOW_ORIGINS==='1'&&process.env.NODE_ENV!=='production'&&process.env.TARX_BUILD_ENV!=='production'
+    if(origin==='https://www.tarx.com'){res.setHeader('access-control-allow-origin','https://www.tarx.com');res.setHeader('vary','Origin');res.setHeader('access-control-allow-credentials','true')}
+    else if(origin==='https://tarx.com'){res.setHeader('access-control-allow-origin','https://tarx.com');res.setHeader('vary','Origin');res.setHeader('access-control-allow-credentials','true')}
+    else if(devCors&&origin==='http://localhost:3000'){res.setHeader('access-control-allow-origin','http://localhost:3000');res.setHeader('vary','Origin');res.setHeader('access-control-allow-credentials','true')}
+    else if(devCors&&origin==='http://localhost:3001'){res.setHeader('access-control-allow-origin','http://localhost:3001');res.setHeader('vary','Origin');res.setHeader('access-control-allow-credentials','true')}
+    else if(devCors&&origin==='http://localhost:3002'){res.setHeader('access-control-allow-origin','http://localhost:3002');res.setHeader('vary','Origin');res.setHeader('access-control-allow-credentials','true')}
+    else if(devCors&&origin==='http://localhost:5173'){res.setHeader('access-control-allow-origin','http://localhost:5173');res.setHeader('vary','Origin');res.setHeader('access-control-allow-credentials','true')}
     if(req.method==='OPTIONS'){
       if(!originAllowed(origin,deps.allowedOrigins))return send(res,403,{error:'untrusted_origin'})
       res.setHeader('access-control-allow-methods','GET, POST');res.setHeader('access-control-allow-headers','authorization, content-type');res.writeHead(204);res.end();return
