@@ -6,7 +6,7 @@ import {createServer,request as httpRequest,type IncomingMessage,type ServerResp
 import {createHash,randomBytes} from 'node:crypto'
 import {parseComputerRequest} from './tarx-computer-task.ts'
 import {validatePersonalTurn} from './tarx-personal-turn.ts'
-import {isAllowedBrowserOrigin} from './tarx-origin-allowlist.ts'
+import {canonicalBrowserOrigin,isAllowedBrowserOrigin} from './tarx-origin-allowlist.ts'
 const MAX_BODY=270336
 const NONCE_TTL=24*60*60*1000
 type Rpc={id:string;kind:'claim';challenge:string}|{id:string;kind:'personal';bearer:string;messages:unknown}|{id:string;kind:'learning';bearer:string;request:unknown}|{id:string;kind:'computer';bearer:string;request:{action:'capabilities'|'submit'|'read'|'cancel';task?:unknown;request_id?:string}}
@@ -113,9 +113,10 @@ export function createBrowserBridge(options:{port?:number;corePort?:number;capab
   const url=new URL(req.url??'/',own)
   if(url.origin!==own)return send(res,403,{error:'untrusted_host'})
   const origin=req.headers.origin
-  const allowed=typeof origin==='string'&&isAllowedBrowserOrigin(origin)
-  if(allowed){
-   res.setHeader('access-control-allow-origin',origin)
+  const allowedOrigin=typeof origin==='string'?canonicalBrowserOrigin(origin):null
+  const allowed=Boolean(allowedOrigin)
+  if(allowedOrigin){
+   res.setHeader('access-control-allow-origin',allowedOrigin)
    res.setHeader('vary','Origin')
    res.setHeader('access-control-allow-private-network','true')
   }

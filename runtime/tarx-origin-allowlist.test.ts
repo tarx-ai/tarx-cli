@@ -7,7 +7,7 @@ import {createBrowserBridge} from './tarx-browser-bridge.ts'
 import {createFilePairStore,createPairingChallenge,approvePairingChallenge,claimPairing} from './tarx-browser-pairing.ts'
 import {createFileOwnerStore} from './tarx-eve-listener.ts'
 import {createPairedSessionListener} from './tarx-runtime-http.ts'
-import {createBrowserOriginAllowlist,isAllowedBrowserOrigin,originAllowed} from './tarx-origin-allowlist.ts'
+import {canonicalAllowedOrigin,canonicalBrowserOrigin,createBrowserOriginAllowlist,isAllowedBrowserOrigin,originAllowed,PRODUCTION_BROWSER_ORIGINS} from './tarx-origin-allowlist.ts'
 import {runRuntimeEntry} from './tarx-runtime-entry.ts'
 
 const preview='https://tarx-agent-ux-git-computer-use-tarx.vercel.app'
@@ -35,9 +35,12 @@ async function withEnv(patch:Record<string,string|undefined>,run:()=>Promise<voi
 test('production origins stay allowed when the dev flag is unset',()=>{
  assert.equal(isAllowedBrowserOrigin('https://www.tarx.com',{}),true)
  assert.equal(isAllowedBrowserOrigin('https://tarx.com',{}),true)
+ assert.equal(canonicalBrowserOrigin('https://www.tarx.com',{}),PRODUCTION_BROWSER_ORIGINS[0])
+ assert.equal(canonicalBrowserOrigin('https://tarx.com',{}),PRODUCTION_BROWSER_ORIGINS[1])
  assert.equal(isAllowedBrowserOrigin(localhost,{}),false)
  assert.equal(isAllowedBrowserOrigin(preview,{}),false)
  assert.equal(originAllowed(localhost,new Set(['https://www.tarx.com']),{}),false)
+ assert.equal(canonicalAllowedOrigin('https://www.tarx.com',new Set(['https://www.tarx.com']),{}),'https://www.tarx.com')
 })
 
 test('dev origins are accepted only with the explicit flag outside production builds',async()=>{
@@ -47,6 +50,9 @@ test('dev origins are accepted only with the explicit flag outside production bu
   assert.equal(isAllowedBrowserOrigin('http://localhost:5173'),true)
   assert.equal(isAllowedBrowserOrigin(preview),true)
   assert.equal(isAllowedBrowserOrigin(deploy),true)
+  assert.equal(canonicalBrowserOrigin(localhost),'http://localhost:3000')
+  assert.equal(canonicalBrowserOrigin(preview),'https://tarx-agent-ux-git-computer-use-tarx.vercel.app')
+  assert.equal(canonicalBrowserOrigin(deploy),'https://tarx-agent-ux-abc123.vercel.app')
   assert.equal(isAllowedBrowserOrigin('https://www.tarx.com'),true)
  })
  await withEnv({TARX_DEV_ALLOW_ORIGINS:'1',TARX_DEV_LOCALHOST_PORTS:'4000'},()=>{
@@ -87,7 +93,7 @@ test('bridge, pairing claim, and listener share the same origin helper',async t=
    assert.equal(denied.status,403)
    const host=await fetch('http://127.0.0.1:'+address.port+'/v1/host',{headers:{origin:preview}})
    assert.equal(host.status,200)
-   assert.equal(host.headers.get('access-control-allow-origin'),preview)
+   assert.equal(host.headers.get('access-control-allow-origin'),canonicalBrowserOrigin(preview))
   }finally{await bridge.close()}
   const store=createFilePairStore(join(dir,'pairs.json'))
   const challenge=await createPairingChallenge({loadCredential:async()=>'tarx_cli_'+'f'.repeat(64),install_id:'fixture_install',store,fetcher:async()=>new Response(JSON.stringify({ok:true,subject_id:'tvs_'+'a'.repeat(32)}))})
@@ -109,6 +115,9 @@ test('bridge, pairing claim, and listener share the same origin helper',async t=
   try{
    const foreign=await fetch('http://127.0.0.1:'+port+'/pairing/claim',{method:'POST',headers:{origin:'https://evil.vercel.app','content-type':'application/json'},body:JSON.stringify({challenge:challenge.challenge})})
    assert.equal(foreign.status,403)
+   const cors=await fetch('http://127.0.0.1:'+port+'/readiness',{headers:{origin:preview}})
+   assert.equal(cors.headers.get('access-control-allow-origin'),canonicalBrowserOrigin(preview))
+   assert.equal(cors.headers.get('access-control-allow-credentials'),'true')
   }finally{await listener.close()}
  })
 })

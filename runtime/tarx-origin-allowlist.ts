@@ -5,8 +5,9 @@
 export const PRODUCTION_BROWSER_ORIGINS = ['https://www.tarx.com', 'https://tarx.com'] as const
 
 const DEFAULT_DEV_PORTS = [3000, 3001, 3002, 5173]
-const PREVIEW_DEPLOY = /^https:\/\/tarx-agent-ux-[a-z0-9-]+\.vercel\.app$/
-const PREVIEW_GIT = /^https:\/\/tarx-agent-ux-git-[a-z0-9-]+-tarx\.vercel\.app$/
+const PREVIEW_GIT = /^https:\/\/tarx-agent-ux-git-([a-z0-9-]{1,80})-tarx\.vercel\.app$/
+const PREVIEW_DEPLOY = /^https:\/\/tarx-agent-ux-([a-z0-9-]{1,80})\.vercel\.app$/
+const SAFE_SLUG = /^[a-z0-9-]+$/
 
 export type OriginAllowlist = { has(origin: string): boolean }
 
@@ -29,32 +30,69 @@ function localhostPorts(env: NodeJS.ProcessEnv): number[] {
   return ports.length ? ports : [...DEFAULT_DEV_PORTS]
 }
 
-function isDevLocalhostOrigin(origin: string, env: NodeJS.ProcessEnv): boolean {
+function canonicalLocalhostOrigin(origin: string, env: NodeJS.ProcessEnv): string | null {
   let url: URL
-  try { url = new URL(origin) } catch { return false }
-  if (url.protocol !== 'http:' || url.username || url.password || url.pathname !== '/' || url.search || url.hash) return false
-  if (url.hostname !== 'localhost') return false
-  const port = url.port ? Number(url.port) : 80
-  return localhostPorts(env).includes(port) && origin === 'http://localhost:' + port
+  try { url = new URL(origin) } catch { return null }
+  if (url.protocol !== 'http:' || url.username || url.password || url.search || url.hash) return null
+  if (url.hostname !== 'localhost') return null
+  if (url.pathname !== '/' && url.pathname !== '') return null
+  const port = url.port === '' ? 80 : Number(url.port)
+  if (!Number.isInteger(port) || !localhostPorts(env).includes(port)) return null
+  const canonical = 'http://localhost:' + String(port)
+  return origin === canonical ? canonical : null
 }
 
-function isTarxAgentUxPreview(origin: string): boolean {
-  return PREVIEW_DEPLOY.test(origin) || PREVIEW_GIT.test(origin)
+function canonicalPreviewOrigin(origin: string): string | null {
+  const git = PREVIEW_GIT.exec(origin)
+  if (git) {
+    const slug = git[1]
+    if (!SAFE_SLUG.test(slug)) return null
+    const canonical = 'https://tarx-agent-ux-git-' + slug + '-tarx.vercel.app'
+    return origin === canonical ? canonical : null
+  }
+  const deploy = PREVIEW_DEPLOY.exec(origin)
+  if (!deploy) return null
+  const slug = deploy[1]
+  if (!SAFE_SLUG.test(slug)) return null
+  const canonical = 'https://tarx-agent-ux-' + slug + '.vercel.app'
+  return origin === canonical ? canonical : null
+}
+
+/** Reconstruct an allowlisted origin from validated components. Never returns
+ * the caller-supplied string; production values come from the static list. */
+export function canonicalBrowserOrigin(origin: string, env: NodeJS.ProcessEnv = process.env): string | null {
+  if (typeof origin !== 'string' || !origin) return null
+  for (const allowed of PRODUCTION_BROWSER_ORIGINS) {
+    if (origin === allowed) return allowed
+  }
+  if (!isDevOriginAllowlistEnabled(env)) return null
+  return canonicalLocalhostOrigin(origin, env) ?? canonicalPreviewOrigin(origin)
 }
 
 export function isAllowedBrowserOrigin(origin: string, env: NodeJS.ProcessEnv = process.env): boolean {
-  if (typeof origin !== 'string' || !origin) return false
-  if ((PRODUCTION_BROWSER_ORIGINS as readonly string[]).includes(origin)) return true
-  if (!isDevOriginAllowlistEnabled(env)) return false
-  return isDevLocalhostOrigin(origin, env) || isTarxAgentUxPreview(origin)
+  return canonicalBrowserOrigin(origin, env) !== null
+}
+
+function canonicalFromAllowlist(origin: string, allowedOrigins?: OriginAllowlist): string | null {
+  if (!allowedOrigins) return null
+  if (allowedOrigins instanceof Set) {
+    for (const allowed of allowedOrigins) {
+      if (typeof allowed === 'string' && origin === allowed) return allowed
+    }
+    return null
+  }
+  return null
 }
 
 /** Helper is authoritative for production and optional dev origins. An injected
- * allowlist remains valid so existing fixtures can keep passing a Set. */
+ * Set remains valid so existing fixtures can keep passing stored origin strings. */
+export function canonicalAllowedOrigin(origin: unknown, allowedOrigins?: OriginAllowlist, env: NodeJS.ProcessEnv = process.env): string | null {
+  if (typeof origin !== 'string' || !origin) return null
+  return canonicalBrowserOrigin(origin, env) ?? canonicalFromAllowlist(origin, allowedOrigins)
+}
+
 export function originAllowed(origin: unknown, allowedOrigins?: OriginAllowlist, env: NodeJS.ProcessEnv = process.env): boolean {
-  if (typeof origin !== 'string' || !origin) return false
-  if (isAllowedBrowserOrigin(origin, env)) return true
-  return Boolean(allowedOrigins?.has(origin))
+  return canonicalAllowedOrigin(origin, allowedOrigins, env) !== null
 }
 
 export function createBrowserOriginAllowlist(env: NodeJS.ProcessEnv = process.env): OriginAllowlist {

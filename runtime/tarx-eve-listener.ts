@@ -21,7 +21,7 @@
 import http from 'node:http'
 import {createLocalJsonStore} from './local-json-store.ts'
 import { authorizeSessionAccess, type SessionOwnership, type TransportReadiness } from './tarx-eve-transport.ts'
-import { originAllowed, type OriginAllowlist } from './tarx-origin-allowlist.ts'
+import { canonicalAllowedOrigin, originAllowed, type OriginAllowlist } from './tarx-origin-allowlist.ts'
 
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1'])
 
@@ -80,7 +80,8 @@ export function createSessionListener(deps: ListenerDeps) {
     const origin = typeof req.headers.origin === 'string' ? req.headers.origin : ''
     let url:URL
     try { url=new URL(req.url ?? '/', `http://${host}:${port}`) } catch {return send(res,400,{error:'invalid_url'})}
-    if(originAllowed(origin,deps.allowedOrigins)){res.setHeader('access-control-allow-origin',origin);res.setHeader('vary','Origin');res.setHeader('access-control-allow-credentials','true')}
+    const allowedOrigin=canonicalAllowedOrigin(origin,deps.allowedOrigins)
+    if(allowedOrigin){res.setHeader('access-control-allow-origin',allowedOrigin);res.setHeader('vary','Origin');res.setHeader('access-control-allow-credentials','true')}
     if(req.method==='OPTIONS'){
       if(!originAllowed(origin,deps.allowedOrigins))return send(res,403,{error:'untrusted_origin'})
       res.setHeader('access-control-allow-methods','GET, POST');res.setHeader('access-control-allow-headers','authorization, content-type');res.writeHead(204);res.end();return
