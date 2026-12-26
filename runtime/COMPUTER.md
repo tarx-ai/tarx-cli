@@ -1,9 +1,10 @@
 # Channel computer tasks
 
 The paired runtime accepts `computer_use` through the existing local browser
-bridge. It is unavailable unless a trusted desktop host supplies a computer
-controller and verified native artifacts. Normal runtime entrypoints do not
-activate it.
+bridge. `serve-computer` starts a governed host that reuses the existing consent,
+executor and receipt path. It fails closed unless verified native artifacts, a
+native scope resolver, and an available accessibility/driver path are present.
+Other runtime entrypoints still attach a host only when one is supplied.
 
 A task carries a request ID, channel ID, agent ID, approved session ID, goal and
 optional context. It never carries executable/model paths, native refs, success

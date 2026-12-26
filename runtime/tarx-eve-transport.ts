@@ -17,6 +17,7 @@
  */
 
 import type { WorkerReadiness } from './tarx-eve-worker.ts'
+import { originAllowed } from './tarx-origin-allowlist.ts'
 
 /** Loopback-only transport. The worker never binds a public interface. */
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1'])
@@ -68,7 +69,7 @@ export type AuthzInput = {
   /** Origin header on the web→transport request. */
   origin: string
   /** Allowed origins for this install (e.g. the local app + tarx.com). */
-  allowedOrigins: Set<string>
+  allowedOrigins: { has(origin: string): boolean }
   /** Presented account subject + install id from the authorized session. */
   subject_id: string
   install_id: string
@@ -84,7 +85,7 @@ export type AuthzResult =
 
 /** Fail-closed authorization for a session read/attach over the local bridge. */
 export function authorizeSessionAccess(input: AuthzInput): AuthzResult {
-  if (!input.origin || !input.allowedOrigins.has(input.origin)) return { ok: false, error: 'untrusted_origin' }
+  if (!originAllowed(input.origin, input.allowedOrigins)) return { ok: false, error: 'untrusted_origin' }
   if (!STABLE_SUBJECT.test(input.subject_id)) return { ok: false, error: 'invalid_subject' }
   if (!SESSION_ID.test(input.session_id)) return { ok: false, error: 'invalid_session_id' }
   if (!input.owner) return { ok: false, error: 'unknown_session' }

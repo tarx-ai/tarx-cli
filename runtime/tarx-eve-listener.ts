@@ -21,6 +21,7 @@
 import http from 'node:http'
 import {createLocalJsonStore} from './local-json-store.ts'
 import { authorizeSessionAccess, type SessionOwnership, type TransportReadiness } from './tarx-eve-transport.ts'
+import { originAllowed, type OriginAllowlist } from './tarx-origin-allowlist.ts'
 
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1'])
 
@@ -44,7 +45,7 @@ export type ListenerDeps = {
   handleRequest?: (req: http.IncomingMessage, res: http.ServerResponse, path: string) => Promise<boolean>
   host?: string
   port?: number
-  allowedOrigins: Set<string>
+  allowedOrigins: OriginAllowlist
   resolveIdentity: IdentityResolver
   ownerStore: OwnerStore
   /** Returns the REAL Eve Client bound to the running worker. */
@@ -79,9 +80,9 @@ export function createSessionListener(deps: ListenerDeps) {
     const origin = typeof req.headers.origin === 'string' ? req.headers.origin : ''
     let url:URL
     try { url=new URL(req.url ?? '/', `http://${host}:${port}`) } catch {return send(res,400,{error:'invalid_url'})}
-    if(deps.allowedOrigins.has(origin)){res.setHeader('access-control-allow-origin',origin);res.setHeader('vary','Origin');res.setHeader('access-control-allow-credentials','true')}
+    if(originAllowed(origin,deps.allowedOrigins)){res.setHeader('access-control-allow-origin',origin);res.setHeader('vary','Origin');res.setHeader('access-control-allow-credentials','true')}
     if(req.method==='OPTIONS'){
-      if(!deps.allowedOrigins.has(origin))return send(res,403,{error:'untrusted_origin'})
+      if(!originAllowed(origin,deps.allowedOrigins))return send(res,403,{error:'untrusted_origin'})
       res.setHeader('access-control-allow-methods','GET, POST');res.setHeader('access-control-allow-headers','authorization, content-type');res.writeHead(204);res.end();return
     }
     const path = url.pathname

@@ -15,6 +15,10 @@ import {createPairedSessionListener} from './tarx-runtime-http.ts'
 import {connectComputerHost,createComputerHostConsent} from './tarx-computer-consent.ts'
 import type {PrepareBrowserTask} from './tarx-computer-task.ts'
 import {verifyComputerArtifacts,type ComputerArtifacts} from './tarx-computer-executor.ts'
+import {createBrowserOriginAllowlist} from './tarx-origin-allowlist.ts'
+import {createGovernedComputerHost,type ComputerApprovalDecision} from './tarx-computer-host.ts'
+import type {NativeScope} from './tarx-computer-executor.ts'
+import type {ComputerSubmission} from './tarx-computer-task.ts'
 import {createOwnedPublicWorker} from './tarx-owned-worker.ts'
 import {createBoundedTaskController,createEveReadNoteExecutor} from './tarx-bounded-task.ts'
 import {createFileOwnerStore} from './tarx-eve-listener.ts'
@@ -51,10 +55,10 @@ function attachComputerHost(state:string,host?:ComputerHostAttachment){
  const computerTasks=connectComputerHost({file:join(state,'computer-tasks.json'),coreSource:host.artifacts.coreSource,artifacts:host.artifacts,consent:host.consent,resolveAccountAccess:host.resolveAccountAccess,prepareBrowser:host.prepareBrowser,onCursorState:host.onCursorState})
  return {computerTasks,close:()=>computerTasks.close()}
 }
-export async function runRuntimeEntry(args:string[],testDeps:{fetcher?:typeof fetch;clientFactory?:(url:string)=>any;personalHome?:string;personalEnv?:NodeJS.ProcessEnv;computerHost?:ComputerHostAttachment}={}){
+export async function runRuntimeEntry(args:string[],testDeps:{fetcher?:typeof fetch;clientFactory?:(url:string)=>any;personalHome?:string;personalEnv?:NodeJS.ProcessEnv;computerHost?:ComputerHostAttachment;computerArtifacts?:ComputerArtifacts;resolveComputerScope?:(request:Readonly<ComputerSubmission>)=>NativeScope|Promise<NativeScope>;decideComputerApproval?:ComputerApprovalDecision}={}){
  const command=args[0]??'help',options:Record<string,string>={}
  for(let i=1;i<args.length;i+=2){if(!/^--(state-dir|credential-file|eve-root|worker-url|port|challenge|task|worker-root|model-url|model-id|worker-port|resume)$/.test(args[i])||!args[i+1]||args[i+1].startsWith('--'))throw Error('invalid_arguments');options[args[i].slice(2)]=args[i+1]}
- if(command==='help')return {command:'runtime',commands:['challenge','approve','revoke','serve','serve-check','serve-personal','serve-computer','serve-browser'],requires:'Node >=24 and pinned Eve 0.83.2 for serve; serve-computer requires native host attachment; no service or worker installed'}
+ if(command==='help')return {command:'runtime',commands:['challenge','approve','revoke','serve','serve-check','serve-personal','serve-computer','serve-browser'],requires:'Node >=24 and pinned Eve 0.83.2 for serve; serve-computer starts a governed host and fails closed without a verified driver; no service or worker installed'}
  if(!['challenge','approve','revoke','serve','serve-check','serve-personal','serve-computer','serve-browser'].includes(command))throw Error('unknown_command')
  const state=resolve(options['state-dir']??join(homedir(),'.tarx','state','eve'))
  const store=createFilePairStore(join(state,'pairs.json'))
@@ -71,9 +75,9 @@ export async function runRuntimeEntry(args:string[],testDeps:{fetcher?:typeof fe
  if(Number(process.versions.node.split('.')[0])<24)throw Error('node_24_required')
  if(command==='serve-browser'){const listener=createBrowserBridge({port:Number(options.port??3271)});return {listener,address:await listener.listen()}}
  if(command==='serve-computer'){
-  // Native-owned attachment only; no personal configuration or Eve worker lookup.
-  const host=testDeps.computerHost
-  if(!host)throw Error('computer_host_required')
+  // Native-owned attachment, or the default governed host factory. Fail closed
+  // when artifacts, native scope, or the accessibility/driver probe is missing.
+  const host=testDeps.computerHost??await createGovernedComputerHost({artifacts:testDeps.computerArtifacts,resolveScope:testDeps.resolveComputerScope,decideApproval:testDeps.decideComputerApproval})
   await verifyComputerArtifacts(host.artifacts)
   const port=Number(options.port??3270);if(!Number.isInteger(port)||port<0||port>65535)throw Error('invalid_port')
   const computer=attachComputerHost(state,host)
@@ -85,7 +89,7 @@ export async function runRuntimeEntry(args:string[],testDeps:{fetcher?:typeof fe
    finally{try{if(browser?.server.listening)await browser.close()}finally{await closeCore()}}
   })()
   try{
-   const listener=createPairedSessionListener({host:'127.0.0.1',port,allowedOrigins:new Set(['https://tarx.com','https://www.tarx.com']),pairStore:store,ownerStore:createFileOwnerStore(join(state,'owners.json')),computerTasks:computer.computerTasks,eveClient:()=>({attach:()=>({async *stream(){throw Error('eve_worker_not_attached')}})}),readiness:async()=>({config_valid:true,worker_reachable:true,model_responsive:true,tools:['computer_use'],healthy:true})})
+   const listener=createPairedSessionListener({host:'127.0.0.1',port,allowedOrigins:createBrowserOriginAllowlist(),pairStore:store,ownerStore:createFileOwnerStore(join(state,'owners.json')),computerTasks:computer.computerTasks,eveClient:()=>({attach:()=>({async *stream(){throw Error('eve_worker_not_attached')}})}),readiness:async()=>({config_valid:true,worker_reachable:true,model_responsive:true,tools:['computer_use'],healthy:true})})
    closeCore=listener.close.bind(listener)
    const address=await listener.listen()
    browser=createBrowserBridge({port:port===0?0:3271,corePort:address.port})
@@ -99,7 +103,7 @@ export async function runRuntimeEntry(args:string[],testDeps:{fetcher?:typeof fe
  if(command==='serve-personal'){
   const port=Number(options.port??3270);if(!Number.isInteger(port)||port<0||port>65535)throw Error('invalid_port')
   const computer=attachComputerHost(state,testDeps.computerHost)
-  const listener=createPairedSessionListener({host:'127.0.0.1',port,allowedOrigins:new Set(['https://tarx.com','https://www.tarx.com']),pairStore:store,ownerStore:createFileOwnerStore(join(state,'owners.json')),personalClient,personalContext,learning,computerTasks:computer.computerTasks,eveClient:()=>({attach:()=>({async *stream(){throw Error('eve_worker_not_attached')}})}),readiness:async()=>({config_valid:true,worker_reachable:false,model_responsive:false,tools:[],healthy:false,personal_configured:Boolean(personalClient)})})
+  const listener=createPairedSessionListener({host:'127.0.0.1',port,allowedOrigins:createBrowserOriginAllowlist(),pairStore:store,ownerStore:createFileOwnerStore(join(state,'owners.json')),personalClient,personalContext,learning,computerTasks:computer.computerTasks,eveClient:()=>({attach:()=>({async *stream(){throw Error('eve_worker_not_attached')}})}),readiness:async()=>({config_valid:true,worker_reachable:false,model_responsive:false,tools:[],healthy:false,personal_configured:Boolean(personalClient)})})
   const closeListener=listener.close.bind(listener);listener.close=async()=>{try{await closeListener()}finally{await computer.close()}}
   const address=await listener.listen()
   const browser=createBrowserBridge({port:options.port==='0'?0:3271,corePort:address.port})
@@ -116,7 +120,7 @@ export async function runRuntimeEntry(args:string[],testDeps:{fetcher?:typeof fe
    const owners=createFileOwnerStore(join(state,'owners.json'))
    const tasks=createBoundedTaskController({file:join(state,'tasks.json'),owners,executor:createEveReadNoteExecutor(worker.client,worker.verify)})
    const computer=attachComputerHost(state,testDeps.computerHost);release=()=>computer.close()
-   const listener=createPairedSessionListener({host:'127.0.0.1',port:listenerPort,allowedOrigins:new Set(['https://tarx.com','https://www.tarx.com']),pairStore:store,personalClient,personalContext,learning,ownerStore:owners,tasks,taskDiscovery:worker.tools,computerTasks:computer.computerTasks,eveClient:()=>({attach:(id:string)=>worker.client.sessions.attach(id)}),readiness:async()=>({config_valid:true,worker_reachable:await worker.verify(),model_responsive:false,tools:await worker.tools(),healthy:false})})
+   const listener=createPairedSessionListener({host:'127.0.0.1',port:listenerPort,allowedOrigins:createBrowserOriginAllowlist(),pairStore:store,personalClient,personalContext,learning,ownerStore:owners,tasks,taskDiscovery:worker.tools,computerTasks:computer.computerTasks,eveClient:()=>({attach:(id:string)=>worker.client.sessions.attach(id)}),readiness:async()=>({config_valid:true,worker_reachable:await worker.verify(),model_responsive:false,tools:await worker.tools(),healthy:false})})
    const closeListener=listener.close.bind(listener);listener.close=async()=>{try{await closeListener()}finally{await computer.close()}}
    const address=await listener.listen()
    return {listener:{close:async()=>{try{await listener.close()}finally{await worker.stop()}}},address,task_submission:true}
@@ -136,7 +140,7 @@ export async function runRuntimeEntry(args:string[],testDeps:{fetcher?:typeof fe
   client=new Client({host:workerURL})
  }
  const computer=attachComputerHost(state,testDeps.computerHost)
- const listener=createPairedSessionListener({host:'127.0.0.1',port,allowedOrigins:new Set(['https://tarx.com','https://www.tarx.com']),pairStore:store,personalClient,personalContext,learning,ownerStore:createFileOwnerStore(join(state,'owners.json')),computerTasks:computer.computerTasks,eveClient:()=>({attach:(id:string)=>client.sessions.attach(id)}),readiness:async()=>{
+ const listener=createPairedSessionListener({host:'127.0.0.1',port,allowedOrigins:createBrowserOriginAllowlist(),pairStore:store,personalClient,personalContext,learning,ownerStore:createFileOwnerStore(join(state,'owners.json')),computerTasks:computer.computerTasks,eveClient:()=>({attach:(id:string)=>client.sessions.attach(id)}),readiness:async()=>{
   let reachable=false
   let timeout:ReturnType<typeof setTimeout>|undefined
   try{const h=await Promise.race([client.health(),new Promise((_,reject)=>{timeout=setTimeout(()=>reject(Error('health_timeout')),1500)})]);reachable=h?.ok===true&&h?.status==='ready'}catch{}finally{if(timeout)clearTimeout(timeout)}

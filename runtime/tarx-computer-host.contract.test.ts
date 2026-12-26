@@ -45,7 +45,7 @@ async function clicks(file:string){return readFile(file,'utf8').then(v=>v.length
 test('host-only computer listener requires verified host artifacts and starts no personal or Eve worker',async t=>{
  const root=await realpath(await mkdtemp(join(tmpdir(),'tarx-computer-only-')));t.after(()=>rm(root,{recursive:true,force:true}))
  const args=['serve-computer','--state-dir',join(root,'state'),'--port','0']
- await assert.rejects(runRuntimeEntry(args),/computer_host_required/)
+ await assert.rejects(runRuntimeEntry(args),/computer_driver_unavailable/)
  await assert.rejects(readFile(join(root,'state','pairs.json')),/ENOENT/)
  const {built}=await artifacts(t,join(root,'no-clicks'))
  const consent=createComputerHostConsent()
