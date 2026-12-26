@@ -9,13 +9,14 @@ import {createLearningController,ownerNamespace,type AdapterResolution} from './
 import {deliverOwnedPersonalContext} from './tarx-context-consumer.ts'
 import type {PersonalContextResolver} from './tarx-context-runtime.ts'
 import {buildCapabilityManifest,READ_LAUNCH_NOTE_CAPABILITY,COGNITIVE_ADAPTER_UNKNOWN} from './tarx-capability-manifest.ts'
+import {originAllowed} from './tarx-origin-allowlist.ts'
 export function createPairedSessionListener(deps:Omit<ListenerDeps,'resolveIdentity'|'handleRequest'> & {pairStore:PairStore;tasks?:ReturnType<typeof createBoundedTaskController>;taskDiscovery?:()=>Promise<string[]>;computerTasks?:ReturnType<typeof createComputerTaskController>;personalClient?:PersonalClient;personalContext?:PersonalContextResolver;learning?:ReturnType<typeof createLearningController>}){
  return createSessionListener({...deps,resolveIdentity:pairingIdentityResolver(deps.pairStore),handleRequest:async(req,res,path)=>{
   const reply=(status:number,body:unknown)=>{if(!res.destroyed){res.writeHead(status,{'content-type':'application/json','cache-control':'no-store'});res.end(JSON.stringify(body))}return true}
   if(path==='/personal-learning'){
    // Owner-isolated local training. Namespace derived server-side from pairing.
    const origin=typeof req.headers.origin==='string'?req.headers.origin:''
-   if(!deps.allowedOrigins.has(origin))return reply(403,{error:'untrusted_origin'})
+   if(!originAllowed(origin,deps.allowedOrigins))return reply(403,{error:'untrusted_origin'})
    const identity=await pairingTaskAccess(req,deps.pairStore);if(!identity)return reply(401,{error:'missing_identity'})
    if(req.method!=='POST')return reply(405,{error:'method_not_allowed'})
    if(!deps.learning)return reply(503,{error:'not_configured'})
@@ -29,7 +30,7 @@ export function createPairedSessionListener(deps:Omit<ListenerDeps,'resolveIdent
   if(path==='/personal-turn'){
    // Paired browser -> owned local personal model. Private; never hosted/remote.
    const origin=typeof req.headers.origin==='string'?req.headers.origin:''
-   if(!deps.allowedOrigins.has(origin))return reply(403,{error:'untrusted_origin'})
+   if(!originAllowed(origin,deps.allowedOrigins))return reply(403,{error:'untrusted_origin'})
    const identity=await pairingTaskAccess(req,deps.pairStore);if(!identity)return reply(401,{error:'missing_identity'})
    if(req.method!=='POST')return reply(405,{error:'method_not_allowed'})
    if(!identity.task_scopes.includes('personal_chat'))return reply(403,{error:'personal_scope_required'})
@@ -64,7 +65,7 @@ export function createPairedSessionListener(deps:Omit<ListenerDeps,'resolveIdent
   }
   if(path==='/task-capabilities'){
    if(req.method!=='GET')return reply(405,{error:'method_not_allowed'})
-   if(!deps.allowedOrigins.has(String(req.headers.origin??'')))return reply(403,{error:'untrusted_origin'})
+   if(!originAllowed(String(req.headers.origin??''),deps.allowedOrigins))return reply(403,{error:'untrusted_origin'})
    const identity=await pairingTaskAccess(req,deps.pairStore);if(!identity)return reply(401,{error:'missing_identity'})
    let discovered:string[]=[];try{discovered=deps.tasks&&deps.taskDiscovery?await deps.taskDiscovery():[]}catch{return reply(503,{error:'task_discovery_unavailable'})}
    const available:string[]=discovered.filter(name=>name==='read_launch_note')
@@ -79,7 +80,7 @@ export function createPairedSessionListener(deps:Omit<ListenerDeps,'resolveIdent
    // readiness probe; an unreachable runtime yields `unavailable`, and the
    // cognitive adapter stays `unknown` (never probed here).
    if(req.method!=='GET')return reply(405,{error:'method_not_allowed'})
-   if(!deps.allowedOrigins.has(String(req.headers.origin??'')))return reply(403,{error:'untrusted_origin'})
+   if(!originAllowed(String(req.headers.origin??''),deps.allowedOrigins))return reply(403,{error:'untrusted_origin'})
    const identity=await pairingTaskAccess(req,deps.pairStore);if(!identity)return reply(401,{error:'missing_identity'})
    // Discovery is the capability authority; a discovery failure is reported as
    // an unreachable runtime, not an empty success.
@@ -99,7 +100,7 @@ export function createPairedSessionListener(deps:Omit<ListenerDeps,'resolveIdent
    return reply(200,manifest)
   }
   if(path==='/computer-tasks'||path.startsWith('/computer-tasks/')){
-   if(!deps.allowedOrigins.has(String(req.headers.origin??'')))return reply(403,{error:'untrusted_origin'})
+   if(!originAllowed(String(req.headers.origin??''),deps.allowedOrigins))return reply(403,{error:'untrusted_origin'})
    const identity=await pairingTaskAccess(req,deps.pairStore)
    if(!identity)return reply(401,{error:'missing_identity'})
    if(!deps.computerTasks)return reply(503,{error:'computer_runtime_unavailable'})
@@ -125,7 +126,7 @@ export function createPairedSessionListener(deps:Omit<ListenerDeps,'resolveIdent
   }
   if(path==='/tasks'||path.startsWith('/tasks/')){
    const origin=typeof req.headers.origin==='string'?req.headers.origin:''
-   if(!deps.allowedOrigins.has(origin))return reply(403,{error:'untrusted_origin'})
+   if(!originAllowed(origin,deps.allowedOrigins))return reply(403,{error:'untrusted_origin'})
    const identity=await pairingTaskAccess(req,deps.pairStore)
    if(!identity)return reply(401,{error:'missing_identity'})
    if(!deps.tasks)return reply(503,{error:'task_executor_unavailable'})
@@ -139,7 +140,7 @@ export function createPairedSessionListener(deps:Omit<ListenerDeps,'resolveIdent
   if(path!=='/pairing/claim')return false
   if(req.method!=='POST')return reply(405,{error:'method_not_allowed'})
   const origin=typeof req.headers.origin==='string'?req.headers.origin:''
-  if(!deps.allowedOrigins.has(origin))return reply(403,{error:'untrusted_origin'})
+  if(!originAllowed(origin,deps.allowedOrigins))return reply(403,{error:'untrusted_origin'})
   if(!/^application\/json(?:;|$)/i.test(String(req.headers['content-type']??'')))return reply(415,{error:'json_required'})
   let raw=''
   for await(const chunk of req){raw+=chunk;if(Buffer.byteLength(raw)>2048)return reply(413,{error:'body_too_large'})}

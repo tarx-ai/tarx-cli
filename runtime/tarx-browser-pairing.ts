@@ -23,6 +23,7 @@ import {createLocalJsonStore} from './local-json-store.ts'
 
 import { resolveCliPrincipal, type CliPrincipalResult } from './cli-principal.ts'
 import type { IdentityResolver } from './tarx-eve-listener.ts'
+import { originAllowed, type OriginAllowlist } from './tarx-origin-allowlist.ts'
 
 const STABLE_SUBJECT = /^tvs_[0-9a-f]{32}$/
 const CHALLENGE_TTL_MS = 2 * 60 * 1000 // short-lived
@@ -121,11 +122,11 @@ export type ClaimResult =
 export async function claimPairing(input: {
   challenge: string
   origin: string
-  allowedOrigins: Set<string>
+  allowedOrigins: OriginAllowlist
   store: PairStore
   now?: number
 }): Promise<ClaimResult> {
-  if (!input.origin || !input.allowedOrigins.has(input.origin)) return { ok: false, error: 'untrusted_origin' }
+  if (!originAllowed(input.origin, input.allowedOrigins)) return { ok: false, error: 'untrusted_origin' }
   const now = input.now ?? Date.now()
   return input.store.mutate<ClaimResult>(sha256(input.challenge),rec=>{
     if(!rec)return {result:{ok:false,error:'invalid_challenge'}}
