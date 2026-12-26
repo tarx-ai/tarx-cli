@@ -7,7 +7,7 @@ import {createBrowserBridge} from './tarx-browser-bridge.ts'
 import {createFilePairStore,createPairingChallenge,approvePairingChallenge,claimPairing} from './tarx-browser-pairing.ts'
 import {createFileOwnerStore} from './tarx-eve-listener.ts'
 import {createPairedSessionListener} from './tarx-runtime-http.ts'
-import {canonicalAllowedOrigin,canonicalBrowserOrigin,createBrowserOriginAllowlist,isAllowedBrowserOrigin,originAllowed,PRODUCTION_BROWSER_ORIGINS} from './tarx-origin-allowlist.ts'
+import {canonicalAllowedOrigin,canonicalBrowserOrigin,createBrowserOriginAllowlist,credentialedCorsOrigin,isAllowedBrowserOrigin,originAllowed,PRODUCTION_BROWSER_ORIGINS} from './tarx-origin-allowlist.ts'
 import {runRuntimeEntry} from './tarx-runtime-entry.ts'
 
 const preview='https://tarx-agent-ux-git-computer-use-tarx.vercel.app'
@@ -41,6 +41,7 @@ test('production origins stay allowed when the dev flag is unset',()=>{
  assert.equal(isAllowedBrowserOrigin(preview,{}),false)
  assert.equal(originAllowed(localhost,new Set(['https://www.tarx.com']),{}),false)
  assert.equal(canonicalAllowedOrigin('https://www.tarx.com',new Set(['https://www.tarx.com']),{}),'https://www.tarx.com')
+ assert.equal(credentialedCorsOrigin('https://www.tarx.com',{}),'https://www.tarx.com')
 })
 
 test('dev origins are accepted only with the explicit flag outside production builds',async()=>{
@@ -117,7 +118,10 @@ test('bridge, pairing claim, and listener share the same origin helper',async t=
    assert.equal(foreign.status,403)
    const cors=await fetch('http://127.0.0.1:'+port+'/readiness',{headers:{origin:preview}})
    assert.equal(cors.headers.get('access-control-allow-origin'),canonicalBrowserOrigin(preview))
-   assert.equal(cors.headers.get('access-control-allow-credentials'),'true')
+   assert.equal(cors.headers.get('access-control-allow-credentials'),null)
+   const prod=await fetch('http://127.0.0.1:'+port+'/readiness',{headers:{origin:'https://www.tarx.com'}})
+   assert.equal(prod.headers.get('access-control-allow-origin'),'https://www.tarx.com')
+   assert.equal(prod.headers.get('access-control-allow-credentials'),'true')
   }finally{await listener.close()}
  })
 })

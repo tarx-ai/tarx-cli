@@ -84,6 +84,24 @@ function canonicalFromAllowlist(origin: string, allowedOrigins?: OriginAllowlist
   return null
 }
 
+function enumeratedDevOrigins(env: NodeJS.ProcessEnv): string[] {
+  if (!isDevOriginAllowlistEnabled(env)) return []
+  return localhostPorts(env).map(port => 'http://localhost:' + String(port))
+}
+
+/** CORS may only echo a constant or a localhost origin rebuilt from a trusted
+ * port number. Preview hosts stay authorized for pairing, but credentialed CORS
+ * reflects only these reconstructed values. */
+export function credentialedCorsOrigin(origin: unknown, env: NodeJS.ProcessEnv = process.env): string | null {
+  if (typeof origin !== 'string' || !origin) return null
+  if (origin === 'https://www.tarx.com') return 'https://www.tarx.com'
+  if (origin === 'https://tarx.com') return 'https://tarx.com'
+  for (const allowed of enumeratedDevOrigins(env)) {
+    if (origin === allowed) return allowed
+  }
+  return null
+}
+
 /** Helper is authoritative for production and optional dev origins. An injected
  * Set remains valid so existing fixtures can keep passing stored origin strings. */
 export function canonicalAllowedOrigin(origin: unknown, allowedOrigins?: OriginAllowlist, env: NodeJS.ProcessEnv = process.env): string | null {
