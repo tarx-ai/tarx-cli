@@ -1,0 +1,178 @@
+name: model-name-guard
+
+# Fails when added lines name an upstream model family or a quant label.
+# Allowed public ids: tarx/t-supercomputer and tarx-local.
+on:
+  pull_request:
+
+concurrency:
+  group: model-name-guard-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  model-name-guard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check added lines
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          set -euo pipefail
+          node <<'END_SCRIPT'
+          const { execFileSync } = require('node:child_process')
+
+          const base = process.env.BASE_REF
+          if (!base) {
+            console.error('BASE_REF is unset')
+            process.exit(1)
+          }
+          const range = `origin/${base}...HEAD`
+
+          const families = [
+            'qwen', 'llama', 'mistral', 'mistralai', 'mixtral', 'gemma', 'deepseek',
+            'nemotron', 'falcon', 'dbrx', 'olmo', 'internlm', 'chatglm', 'baichuan',
+            'hunyuan', 'starcoder', 'jamba', 'cohere', 'minimax', 'codestral',
+            'vicuna', 'wizardlm', 'openai', 'chatgpt', 'claude', 'anthropic',
+            'gemini', 'grok', 'huggingface', 'safetensors',
+          ]
+          const extras = [
+            String.raw`\bphi[-_ ]?\d+(?:\.\d+)?\b`,
+            String.raw`\bglm[-_ ]?\d+(?:\.\d+)?\b`,
+            String.raw`\byi[-_ ]?\d+(?:\.\d+)?b?\b`,
+            String.raw`\bcommand-r(?:-plus)?\b`,
+            String.raw`\bgpt[-_ ]?(?:oss|[3-5](?:\.\d+)?o?(?:-mini)?)\b`,
+            String.raw`\b(?:sonnet|opus|haiku)[-_ ]?\d+(?:\.\d+)?\b`,
+            String.raw`\bhugging[-_ ]face\b`,
+          ]
+          const quants = [
+            String.raw`\bQ[2-8]_[0-9KMLXS_]+\b`,
+            String.raw`\bIQ[1-4]_[A-Z]+\b`,
+            String.raw`\bGGUF\b`,
+            String.raw`\bAWQ\b`,
+            String.raw`\bGPTQ\b`,
+            String.raw`\bEXL2\b`,
+            String.raw`\bFP8\b`,
+            String.raw`\bINT4\b`,
+            String.raw`\bINT8\b`,
+          ]
+
+          function esc(s) {
+            return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+          }
+          const stem = String.raw`\b(?:${families.map(esc).join('|')})(?:[-_.]\d+|\d+)?(?:\.\d+)?\b`
+          const pattern = new RegExp(`(?:${stem}|${extras.join('|')}|${quants.join('|')})`, 'i')
+
+          function scrub(text) {
+            return text.replace(/tarx\/t-supercomputer/gi, ' ').replace(/tarx-local/gi, ' ')
+          }
+          function clip(token) {
+            return token.length > 40 ? token.slice(0, 40) : token
+          }
+          function findHit(text) {
+            const m = pattern.exec(scrub(text))
+            return m ? clip(m[0]) : ''
+          }
+
+
+          function excluded(p) {
+            const name = p.split('/').pop()
+            if (name === 'pnpm-lock.yaml' || name === 'package-lock.json' || name === 'yarn.lock') return true
+            return p === '.github/workflows/model-name-guard.yml'
+          }
+          function newPath(raw) {
+            const brace = /^(.*)\{(.*) => (.*)\}(.*)$/.exec(raw)
+            if (brace) return brace[1] + brace[3] + brace[4]
+            const arrow = /^(.*) => (.*)$/.exec(raw)
+            if (arrow) return arrow[2]
+            return raw
+          }
+          function git(args) {
+            try {
+              return execFileSync('git', args, {
+                encoding: 'utf8',
+                maxBuffer: 8 * 1024 * 1024,
+                stdio: ['ignore', 'pipe', 'pipe'],
+              })
+            } catch (err) {
+              const stderr = String(err.stderr || '').trim()
+              console.error(stderr && stderr.length < 300 ? stderr : 'git diff failed')
+              process.exit(1)
+            }
+          }
+
+          const binary = new Set()
+          for (const line of git(['diff', '--numstat', '--find-renames', range]).split('\n')) {
+            if (!line) continue
+            const [added, deleted, ...rest] = line.split('\t')
+            if (added === '-' && deleted === '-') binary.add(newPath(rest.join('\t')))
+          }
+
+          const files = []
+          for (const line of git(['diff', '--name-status', '--find-renames', range]).split('\n')) {
+            if (!line) continue
+            const parts = line.split('\t')
+            const status = parts[0]
+            if (status.startsWith('D')) continue
+            const path = status.startsWith('R') || status.startsWith('C') ? parts[2] : parts[1]
+            if (!path || excluded(path)) continue
+            const addedName = status.startsWith('A') || status.startsWith('R') || status.startsWith('C')
+            files.push({ path, addedName, binary: binary.has(path) })
+          }
+
+          const hits = []
+          for (const file of files) {
+            if (!file.addedName) continue
+            const hit = findHit(file.path)
+            if (hit) hits.push(`${file.path}: ${hit}`)
+          }
+
+          const textPaths = files.filter((file) => !file.binary).map((file) => file.path)
+          if (textPaths.length) {
+            const diff = git(['diff', '--unified=0', '--find-renames', range, '--', ...textPaths])
+            let file = ''
+            let plusHeader = false
+            let newLine = 0
+            for (const line of diff.split('\n')) {
+              if (line.startsWith('--- ')) {
+                plusHeader = true
+                continue
+              }
+              if (plusHeader) {
+                plusHeader = false
+                file = line.startsWith('+++ b/') ? line.slice(6) : ''
+                continue
+              }
+              if (line.startsWith('@@')) {
+                const hunk = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line)
+                newLine = hunk ? Number(hunk[1]) : 0
+                continue
+              }
+              if (line.startsWith('+')) {
+                const added = line.slice(1)
+                const hit = findHit(added)
+                if (hit) hits.push(`${file || '(added line)'}: ${hit}`)
+                newLine += 1
+                continue
+              }
+              if (line.startsWith('-') || line.startsWith('\\')) continue
+              if (line) newLine += 1
+            }
+          }
+
+          const unique = [...new Set(hits)]
+          if (unique.length) {
+            console.error('forbidden model or quant label on an added line')
+            for (const hit of unique.slice(0, 40)) console.error(hit)
+            if (unique.length > 40) console.error('...[more hits omitted]')
+            process.exit(1)
+          }
+          console.log(`model-name guard passed (${textPaths.length} text files)`)
+          END_SCRIPT
